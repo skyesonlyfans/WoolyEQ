@@ -2,44 +2,59 @@
 <html>
 <head>
 <meta charset="UTF-8">
-<title>WoolyEQ Mesh Visualizer</title>
-
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WoolyEQ Glass Visualizer</title>
 
 <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-auth-compat.js"></script>
 
 <style>
-
 html,body{
 margin:0;
-background:black;
+background:#020207;
 overflow:hidden;
-font-family:sans-serif;
-}
-
-#login{
-position:absolute;
-top:50%;
-left:50%;
-transform:translate(-50%,-50%);
-padding:20px;
-background:#111;
+font-family:system-ui;
 color:white;
-border-radius:12px;
-cursor:pointer;
 }
 
 canvas{
-display:block;
+position:absolute;
+top:0;
+left:0;
 }
 
-#user{
+.glass{
+backdrop-filter:blur(20px);
+background:rgba(255,255,255,.08);
+border:1px solid rgba(255,255,255,.15);
+border-radius:20px;
+box-shadow:
+0 10px 40px rgba(0,0,0,.5),
+inset 0 0 10px rgba(255,255,255,.15);
+padding:12px 18px;
+cursor:pointer;
+transition:.25s;
+}
+
+.glass:hover{
+transform:scale(1.05);
+}
+
+#panel{
 position:absolute;
-top:10px;
+top:15px;
+left:50%;
+transform:translateX(-50%);
+display:flex;
+gap:10px;
+}
+
+#status{
+position:absolute;
+bottom:10px;
 left:10px;
-color:white;
-font-size:14px;
+font-size:12px;
+opacity:.7;
 }
 
 </style>
@@ -47,14 +62,22 @@ font-size:14px;
 
 <body>
 
-<div id="login">Login with Google</div>
-<div id="user"></div>
-
 <canvas id="canvas"></canvas>
+
+<div id="panel">
+<div id="google" class="glass">Google Login</div>
+<div id="guest" class="glass">Guest</div>
+<div id="bubble" class="glass">Bubble Tool</div>
+<div id="warp" class="glass">Warp Tool</div>
+</div>
+
+<div id="status"></div>
 
 <script>
 
-const firebaseConfig = {
+// Firebase
+
+const firebaseConfig={
 apiKey:"AIzaSyAxwSbQMc6pFeyFllpoQ-q-WgnuQcFIWZY",
 authDomain:"woolyeq.firebaseapp.com",
 projectId:"woolyeq",
@@ -66,32 +89,26 @@ measurementId:"G-E00521HYKX"
 
 firebase.initializeApp(firebaseConfig);
 
-const auth = firebase.auth();
+const auth=firebase.auth();
 
-const loginBtn=document.getElementById("login");
+// login
 
-loginBtn.onclick=()=>{
+const googleBtn=document.getElementById("google");
+const guestBtn=document.getElementById("guest");
 
+
+googleBtn.onclick=()=>{
 const provider=new firebase.auth.GoogleAuthProvider();
-
 auth.signInWithPopup(provider);
-
 };
 
-auth.onAuthStateChanged(user=>{
 
-if(user){
+guestBtn.onclick=()=>{
+auth.signInAnonymously();
+};
 
-loginBtn.style.display="none";
 
-document.getElementById("user").innerText=
-"Logged in as "+user.displayName;
-
-startApp();
-
-}
-
-});
+// canvas
 
 const canvas=document.getElementById("canvas");
 const ctx=canvas.getContext("2d");
@@ -99,230 +116,253 @@ const ctx=canvas.getContext("2d");
 let W,H;
 
 function resize(){
-
-W=canvas.width=window.innerWidth;
-H=canvas.height=window.innerHeight;
-
+W=canvas.width=innerWidth;
+H=canvas.height=innerHeight;
 }
 
-window.onresize=resize;
 resize();
+onresize=resize;
 
-let grid=[];
-const cols=32;
-const rows=20;
+
+// mic audio
 
 let analyser,dataArray;
+let bass=0,mid=0;
 
-let bass=0;
-let mids=0;
-
-function createGrid(){
-
-grid=[];
-
-for(let y=0;y<rows;y++){
-
-let row=[];
-
-for(let x=0;x<cols;x++){
-
-row.push({
-
-x:x*(W/(cols-1)),
-y:y*(H/(rows-1)),
-vx:0,
-vy:0,
-ox:x*(W/(cols-1)),
-oy:y*(H/(rows-1))
-
-});
-
-}
-
-grid.push(row);
-
-}
-
-}
-
-createGrid();
-
-let dragging=null;
-
-canvas.addEventListener("pointerdown",e=>{
-
-let minDist=999999;
-
-grid.flat().forEach(p=>{
-
-let dx=p.x-e.clientX;
-let dy=p.y-e.clientY;
-
-let dist=Math.sqrt(dx*dx+dy*dy);
-
-if(dist<minDist){
-
-minDist=dist;
-dragging=p;
-
-}
-
-});
-
-});
-
-canvas.addEventListener("pointermove",e=>{
-
-if(dragging){
-
-dragging.x=e.clientX;
-dragging.y=e.clientY;
-
-}
-
-});
-
-canvas.addEventListener("pointerup",()=>dragging=null);
-
-canvas.addEventListener("pointerleave",()=>dragging=null);
-
-async function startMic(){
-
+async function mic(){
 const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+const ctxA=new AudioContext();
+const src=ctxA.createMediaStreamSource(stream);
 
-const audioCtx=new AudioContext();
-
-const source=audioCtx.createMediaStreamSource(stream);
-
-analyser=audioCtx.createAnalyser();
-
+analyser=ctxA.createAnalyser();
 analyser.fftSize=512;
+src.connect(analyser);
 
-source.connect(analyser);
 
 dataArray=new Uint8Array(analyser.frequencyBinCount);
-
 }
 
-function analyzeAudio(){
 
-analyser.getByteFrequencyData(dataArray);
+// mesh
 
-let bassSum=0;
-let midSum=0;
+const cols=30;
+const rows=20;
 
-for(let i=0;i<20;i++){
+let mesh=[];
 
-bassSum+=dataArray[i];
-
-}
-
-for(let i=20;i<120;i++){
-
-midSum+=dataArray[i];
-
-}
-
-bass=bassSum/20/255;
-mids=midSum/100/255;
-
-}
-
-function physics(){
+function createMesh(){
+mesh=[];
 
 for(let y=0;y<rows;y++){
+let r=[];
 
 for(let x=0;x<cols;x++){
+r.push({
+x:x*(W/(cols-1)),
+y:y*(H/(rows-1)),
+ox:x*(W/(cols-1)),
+oy:y*(H/(rows-1)),
+vx:0,
+vy:0
+});
+}
 
-let p=grid[y][x];
+mesh.push(r);
+}
+}
+
+createMesh();
+
+
+// bubbles
+
+let bubbles=[];
+let bubbleMode=false;
+
+class Bubble{
+constructor(x,y){
+this.x=x;
+this.y=y;
+this.r=20+Math.random()*30;
+this.life=1;
+}
+
+update(){
+this.r+=bass*8;
+this.life-=.004;
+}
+
+
+draw(){
+ctx.beginPath();
+ctx.arc(this.x,this.y,this.r,0,Math.PI*2);
+ctx.strokeStyle=`rgba(255,255,255,${this.life})`;
+ctx.stroke();
+}
+}
+
+
+// tool toggles
+
+const bubbleBtn=document.getElementById("bubble");
+const warpBtn=document.getElementById("warp");
+
+bubbleBtn.onclick=()=>bubbleMode=true;
+warpBtn.onclick=()=>bubbleMode=false;
+
+
+// interaction
+
+let dragPoint=null;
+
+canvas.onpointerdown=e=>{
+
+if(bubbleMode){
+bubbles.push(new Bubble(e.clientX,e.clientY));
+return;
+}
+
+let closest;
+let dist=9999;
+
+mesh.flat().forEach(p=>{
+let d=Math.hypot(p.x-e.clientX,p.y-e.clientY);
+
+if(d<dist){
+dist=d;
+closest=p;
+}
+});
+
+
+dragPoint=closest;
+};
+
+
+canvas.onpointermove=e=>{
+if(dragPoint){
+dragPoint.x=e.clientX;
+dragPoint.y=e.clientY;
+}
+};
+
+
+canvas.onpointerup=()=>dragPoint=null;
+
+
+// audio
+
+function analyze(){
+analyser.getByteFrequencyData(dataArray);
+
+let b=0,m=0;
+
+for(let i=0;i<20;i++)b+=dataArray[i];
+for(let i=20;i<120;i++)m+=dataArray[i];
+
+bass=b/20/255;
+mid=m/100/255;
+}
+
+
+// physics cloth melt
+
+function cloth(){
+
+mesh.forEach(row=>{
+row.forEach(p=>{
 
 let dx=p.ox-p.x;
 let dy=p.oy-p.y;
 
-p.vx+=dx*0.01;
-p.vy+=dy*0.01;
+p.vx+=dx*.01;
+p.vy+=dy*.01;
 
-p.vx*=0.9;
-p.vy*=0.9;
+p.vx*=.9;
+p.vy*=.9;
 
-p.x+=p.vx;
-p.y+=p.vy;
+p.x+=p.vx+Math.sin(performance.now()/200)*bass*10;
+p.y+=p.vy+Math.cos(performance.now()/300)*mid*15;
 
-p.y+=Math.sin(x+y+performance.now()/300)*bass*25;
-
-p.x+=Math.cos(y+performance.now()/200)*mids*15;
-
+});
+});
 }
 
-}
 
-}
+// draw
 
 function draw(){
 
 ctx.clearRect(0,0,W,H);
 
-ctx.strokeStyle=
-`hsl(${200+bass*100},100%,${50+mids*20}%)`;
-
-ctx.lineWidth=2;
+ctx.lineWidth=1.5;
+ctx.strokeStyle=`hsl(${220+bass*120},100%,60%)`;
 
 for(let y=0;y<rows;y++){
-
 ctx.beginPath();
 
 for(let x=0;x<cols;x++){
+let p=mesh[y][x];
 
-let p=grid[y][x];
-
-if(x===0)ctx.moveTo(p.x,p.y);
+if(x==0)ctx.moveTo(p.x,p.y);
 else ctx.lineTo(p.x,p.y);
-
 }
 
 ctx.stroke();
-
 }
 
-for(let x=0;x<cols;x++){
 
+for(let x=0;x<cols;x++){
 ctx.beginPath();
 
 for(let y=0;y<rows;y++){
+let p=mesh[y][x];
 
-let p=grid[y][x];
-
-if(y===0)ctx.moveTo(p.x,p.y);
+if(y==0)ctx.moveTo(p.x,p.y);
 else ctx.lineTo(p.x,p.y);
-
 }
 
 ctx.stroke();
+}
+
+
+bubbles.forEach(b=>{
+b.update();
+b.draw();
+});
+
+bubbles=bubbles.filter(b=>b.life>0);
 
 }
 
-}
+
+// loop
 
 function loop(){
 
-analyzeAudio();
-
-physics();
-
+analyze();
+cloth();
 draw();
 
 requestAnimationFrame(loop);
-
 }
 
-async function startApp(){
 
-await startMic();
+// auth state
+
+auth.onAuthStateChanged(async user=>{
+
+if(user){
+
+await mic();
 
 loop();
 
+status.innerText="Visualizer active";
+
 }
+
+});
 
 </script>
 

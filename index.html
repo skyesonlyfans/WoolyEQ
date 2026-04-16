@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>WoolyEQ Mesh Visualizer</title>
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-auth-compat.js"></script>
+
+<style>
+
+html,body{
+margin:0;
+background:black;
+overflow:hidden;
+font-family:sans-serif;
+}
+
+#login{
+position:absolute;
+top:50%;
+left:50%;
+transform:translate(-50%,-50%);
+padding:20px;
+background:#111;
+color:white;
+border-radius:12px;
+cursor:pointer;
+}
+
+canvas{
+display:block;
+}
+
+#user{
+position:absolute;
+top:10px;
+left:10px;
+color:white;
+font-size:14px;
+}
+
+</style>
+</head>
+
+<body>
+
+<div id="login">Login with Google</div>
+<div id="user"></div>
+
+<canvas id="canvas"></canvas>
+
+<script>
+
+const firebaseConfig = {
+apiKey:"AIzaSyAxwSbQMc6pFeyFllpoQ-q-WgnuQcFIWZY",
+authDomain:"woolyeq.firebaseapp.com",
+projectId:"woolyeq",
+storageBucket:"woolyeq.firebasestorage.app",
+messagingSenderId:"526013541325",
+appId:"1:526013541325:web:ea707c4c931f89bad73284",
+measurementId:"G-E00521HYKX"
+};
+
+firebase.initializeApp(firebaseConfig);
+
+const auth = firebase.auth();
+
+const loginBtn=document.getElementById("login");
+
+loginBtn.onclick=()=>{
+
+const provider=new firebase.auth.GoogleAuthProvider();
+
+auth.signInWithPopup(provider);
+
+};
+
+auth.onAuthStateChanged(user=>{
+
+if(user){
+
+loginBtn.style.display="none";
+
+document.getElementById("user").innerText=
+"Logged in as "+user.displayName;
+
+startApp();
+
+}
+
+});
+
+const canvas=document.getElementById("canvas");
+const ctx=canvas.getContext("2d");
+
+let W,H;
+
+function resize(){
+
+W=canvas.width=window.innerWidth;
+H=canvas.height=window.innerHeight;
+
+}
+
+window.onresize=resize;
+resize();
+
+let grid=[];
+const cols=32;
+const rows=20;
+
+let analyser,dataArray;
+
+let bass=0;
+let mids=0;
+
+function createGrid(){
+
+grid=[];
+
+for(let y=0;y<rows;y++){
+
+let row=[];
+
+for(let x=0;x<cols;x++){
+
+row.push({
+
+x:x*(W/(cols-1)),
+y:y*(H/(rows-1)),
+vx:0,
+vy:0,
+ox:x*(W/(cols-1)),
+oy:y*(H/(rows-1))
+
+});
+
+}
+
+grid.push(row);
+
+}
+
+}
+
+createGrid();
+
+let dragging=null;
+
+canvas.addEventListener("pointerdown",e=>{
+
+let minDist=999999;
+
+grid.flat().forEach(p=>{
+
+let dx=p.x-e.clientX;
+let dy=p.y-e.clientY;
+
+let dist=Math.sqrt(dx*dx+dy*dy);
+
+if(dist<minDist){
+
+minDist=dist;
+dragging=p;
+
+}
+
+});
+
+});
+
+canvas.addEventListener("pointermove",e=>{
+
+if(dragging){
+
+dragging.x=e.clientX;
+dragging.y=e.clientY;
+
+}
+
+});
+
+canvas.addEventListener("pointerup",()=>dragging=null);
+
+canvas.addEventListener("pointerleave",()=>dragging=null);
+
+async function startMic(){
+
+const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+
+const audioCtx=new AudioContext();
+
+const source=audioCtx.createMediaStreamSource(stream);
+
+analyser=audioCtx.createAnalyser();
+
+analyser.fftSize=512;
+
+source.connect(analyser);
+
+dataArray=new Uint8Array(analyser.frequencyBinCount);
+
+}
+
+function analyzeAudio(){
+
+analyser.getByteFrequencyData(dataArray);
+
+let bassSum=0;
+let midSum=0;
+
+for(let i=0;i<20;i++){
+
+bassSum+=dataArray[i];
+
+}
+
+for(let i=20;i<120;i++){
+
+midSum+=dataArray[i];
+
+}
+
+bass=bassSum/20/255;
+mids=midSum/100/255;
+
+}
+
+function physics(){
+
+for(let y=0;y<rows;y++){
+
+for(let x=0;x<cols;x++){
+
+let p=grid[y][x];
+
+let dx=p.ox-p.x;
+let dy=p.oy-p.y;
+
+p.vx+=dx*0.01;
+p.vy+=dy*0.01;
+
+p.vx*=0.9;
+p.vy*=0.9;
+
+p.x+=p.vx;
+p.y+=p.vy;
+
+p.y+=Math.sin(x+y+performance.now()/300)*bass*25;
+
+p.x+=Math.cos(y+performance.now()/200)*mids*15;
+
+}
+
+}
+
+}
+
+function draw(){
+
+ctx.clearRect(0,0,W,H);
+
+ctx.strokeStyle=
+`hsl(${200+bass*100},100%,${50+mids*20}%)`;
+
+ctx.lineWidth=2;
+
+for(let y=0;y<rows;y++){
+
+ctx.beginPath();
+
+for(let x=0;x<cols;x++){
+
+let p=grid[y][x];
+
+if(x===0)ctx.moveTo(p.x,p.y);
+else ctx.lineTo(p.x,p.y);
+
+}
+
+ctx.stroke();
+
+}
+
+for(let x=0;x<cols;x++){
+
+ctx.beginPath();
+
+for(let y=0;y<rows;y++){
+
+let p=grid[y][x];
+
+if(y===0)ctx.moveTo(p.x,p.y);
+else ctx.lineTo(p.x,p.y);
+
+}
+
+ctx.stroke();
+
+}
+
+}
+
+function loop(){
+
+analyzeAudio();
+
+physics();
+
+draw();
+
+requestAnimationFrame(loop);
+
+}
+
+async function startApp(){
+
+await startMic();
+
+loop();
+
+}
+
+</script>
+
+</body>
+</html>
